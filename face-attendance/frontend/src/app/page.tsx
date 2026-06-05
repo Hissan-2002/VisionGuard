@@ -7,8 +7,11 @@ import {
   BookOpen, TrendingUp, X, Scan
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import CameraFeed, { type CameraFeedHandle } from "@/components/CameraFeed";
-import { apiFetch } from "@/lib/api";
+import dynamic from "next/dynamic";
+import type { CameraFeedHandle } from "@/components/CameraFeed";
+
+const CameraFeed = dynamic(() => import("@/components/CameraFeed"), { ssr: false });
+import type { KnownStudent } from "@/lib/db";
 
 interface AttendanceLog {
   Name: string;
@@ -50,9 +53,12 @@ function formatDate(d: Date) {
 }
 
 export default function AttendanceDashboard() {
+  const [knownStudents, setKnownStudents] = useState<KnownStudent[]>([]);
   const [students, setStudents] = useState<string[]>([]);
   const [attendance, setAttendance] = useState<AttendanceLog[]>([]);
   const [stats, setStats] = useState<Stats>({ total_logs: 0, unique_students: 0, last_entry: "None" });
+  const [configured, setConfigured] = useState(true);
+  const [mounted, setMounted] = useState(false);
   const [isRegistering, setIsRegistering] = useState(false);
   const [newName, setNewName] = useState("");
   const [regStatus, setRegStatus] = useState({ message: "", type: "" });
@@ -67,6 +73,8 @@ export default function AttendanceDashboard() {
   const lastSeenRef = useRef<string | null>(null);
   const cameraRef = useRef<CameraFeedHandle>(null);
 
+  useEffect(() => setMounted(true), []);
+
   // Clock — only runs client-side, avoids SSR hydration mismatch
   useEffect(() => {
     setNow(new Date());
@@ -75,20 +83,24 @@ export default function AttendanceDashboard() {
   }, []);
 
   const fetchAll = useCallback(async () => {
-    try {
-      const [studRes, attRes, statsRes] = await Promise.all([
-        apiFetch("/students"),
-        apiFetch("/attendance"),
-        apiFetch("/stats"),
-      ]);
-      const studData: string[] = await studRes.json();
-      const attData: AttendanceLog[] = await attRes.json();
-      const statsData: Stats = await statsRes.json();
+    const db = await import("@/lib/db");
 
-      setStudents(studData);
+    if (!db.checkConfigured()) {
+      setConfigured(false);
+      setBackendOnline(false);
+      return;
+    }
+    setConfigured(true);
+
+    try {
+      const [studData, attData] = await Promise.all([db.fetchStudents(), db.fetchAttendance()]);
+      const statsData = db.computeStats(attData);
+
+      setKnownStudents(studData);
+      setStudents(studData.map((s) => s.name));
       setAttendance(attData);
       setStats(statsData);
-      setBackendOnline(true);
+      setBackendOnline(await db.testConnection());
 
       // Toast for newly recognised student (use ref to avoid re-render loop)
       if (attData.length > 0) {
@@ -160,30 +172,27 @@ export default function AttendanceDashboard() {
     if (!newName.trim()) { setRegStatus({ message: "Enter a name first.", type: "error" }); return; }
     setRegStatus({ message: "Capturing face…", type: "info" });
     try {
-      const blob = await cameraRef.current?.captureFrame();
-      if (!blob) {
-        setRegStatus({ message: "Camera not ready. Allow camera access.", type: "error" });
+      const descriptor = await cameraRef.current?.captureDescriptor();
+      if (!descriptor) {
+        setRegStatus({ message: "No face detected. Position the student in frame.", type: "error" });
         return;
       }
-      const form = new FormData();
-      form.append("name", newName.trim());
-      form.append("file", blob, "register.jpg");
-      const res = await apiFetch("/register_capture", { method: "POST", body: form });
-      const data = await res.json();
-      setRegStatus({ message: data.message, type: data.status === "success" ? "success" : "error" });
-      if (data.status === "success") {
-        setNewName("");
-        setTimeout(() => { setIsRegistering(false); fetchAll(); }, 2000);
-      }
-    } catch {
-      setRegStatus({ message: "Backend connection failed.", type: "error" });
+      const db = await import("@/lib/db");
+      await db.registerStudent(newName.trim(), Array.from(descriptor));
+      setRegStatus({ message: `Student ${newName.trim()} registered!`, type: "success" });
+      setNewName("");
+      setTimeout(() => { setIsRegistering(false); fetchAll(); }, 2000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Registration failed.";
+      setRegStatus({ message: msg.includes("duplicate") ? "Student name already exists." : msg, type: "error" });
     }
   };
 
   const handleDelete = async (name: string) => {
     if (!confirm(`Are you sure you want to delete ${name}?`)) return;
     try {
-      await apiFetch(`/students/${encodeURIComponent(name)}`, { method: "DELETE" });
+      const db = await import("@/lib/db");
+      await db.deleteStudent(name);
       fetchAll();
     } catch (err) {
       console.error("Failed to delete student");
@@ -191,21 +200,16 @@ export default function AttendanceDashboard() {
   };
 
   const handleReload = async () => {
-    try {
-      setBackendOnline(false); // Visual feedback
-      const res = await apiFetch("/reload", { method: "POST" });
-      if (res.ok) {
-        await fetchAll();
-        setBackendOnline(true);
-        alert("System synchronized successfully!");
-      } else {
-        throw new Error("Failed to reload");
-      }
-    } catch (err) {
-      console.error("Failed to reload system", err);
-      alert("Error: Could not reach backend. Is the server running?");
-    }
+    setBackendOnline(false);
+    await fetchAll();
+    alert("System synchronized successfully!");
   };
+
+  const handleRecognized = useCallback(async (name: string) => {
+    const db = await import("@/lib/db");
+    const marked = await db.markAttendance(name);
+    if (marked) await fetchAll();
+  }, [fetchAll]);
 
   const handleResetCamera = () => {
     cameraRef.current?.restartCamera();
@@ -220,6 +224,28 @@ export default function AttendanceDashboard() {
     a.download = `attendance-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
   };
+
+  if (!mounted) {
+    return <div className="min-h-screen bg-[#070b14]" />;
+  }
+
+  if (!configured) {
+    return (
+      <div className="min-h-screen bg-[#070b14] text-white flex items-center justify-center p-6">
+        <div className="max-w-md text-center space-y-4">
+          <h1 className="text-2xl font-bold">Setup Required</h1>
+          <p className="text-gray-400 text-sm">
+            Add your Supabase keys to environment variables, then redeploy.
+            See <strong className="text-white">DEPLOY.md</strong> in the repo.
+          </p>
+          <code className="block text-xs bg-white/5 border border-white/10 rounded-xl p-4 text-left text-gray-300">
+            NEXT_PUBLIC_SUPABASE_URL<br />
+            NEXT_PUBLIC_SUPABASE_ANON_KEY
+          </code>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#070b14] text-white font-sans">
@@ -268,7 +294,7 @@ export default function AttendanceDashboard() {
           {/* Connection badge */}
           <div className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium ${backendOnline ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-red-500/10 text-red-400 border border-red-500/20"}`}>
             <Wifi size={12} />
-            {backendOnline ? "System Online" : "Backend Offline"}
+            {backendOnline ? "Cloud Online" : "Database Offline"}
           </div>
 
           {cameraError && (
@@ -286,6 +312,8 @@ export default function AttendanceDashboard() {
             <CameraFeed
               ref={cameraRef}
               className="w-full"
+              knownStudents={knownStudents}
+              onRecognized={handleRecognized}
               onCameraError={setCameraError}
               onCameraReady={() => setCameraError(null)}
             />

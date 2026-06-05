@@ -2,8 +2,12 @@
 
 Automated face recognition attendance — works from any device with a webcam.
 
-## Quick Start (Local)
-See [face-attendance/README.md](./face-attendance/README.md).
+## Deploy free to the cloud (recommended)
 
-## Deploy to Cloud
-See **[DEPLOY.md](./DEPLOY.md)** — GitHub → Render (API) → Vercel (dashboard). Open your URL anywhere and the full app works.
+**Vercel + Supabase — $0, no credit card.**
+
+See **[DEPLOY.md](./DEPLOY.md)** for step-by-step instructions.
+
+## Local development
+
+See [face-attendance/README.md](./face-attendance/README.md).

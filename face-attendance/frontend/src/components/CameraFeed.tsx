@@ -1,39 +1,49 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useImperativeHandle, forwardRef, useCallback } from "react";
-import { apiFetch } from "@/lib/api";
+import { loadFaceModels, detectFaces, detectSingleFace, findBestMatch } from "@/lib/face";
+import type { KnownStudent } from "@/lib/db";
 
 export interface DetectedFace {
   name: string;
-  box: [number, number, number, number];
+  box: { x: number; y: number; width: number; height: number };
   marked: boolean;
   confidence: number;
 }
 
 export interface CameraFeedHandle {
-  captureFrame: () => Promise<Blob | null>;
+  captureDescriptor: () => Promise<Float32Array | null>;
   restartCamera: () => void;
 }
 
 interface CameraFeedProps {
-  onFacesDetected?: (faces: DetectedFace[]) => void;
+  knownStudents: KnownStudent[];
+  onRecognized?: (name: string) => Promise<void>;
   onCameraError?: (message: string) => void;
   onCameraReady?: () => void;
+  onModelsReady?: () => void;
   className?: string;
 }
 
-const RECOGNIZE_INTERVAL_MS = 1500;
+const RECOGNIZE_INTERVAL_MS = 1200;
 
 const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function CameraFeed(
-  { onFacesDetected, onCameraError, onCameraReady, className },
+  { knownStudents, onRecognized, onCameraError, onCameraReady, onModelsReady, className },
   ref
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recognizingRef = useRef(false);
+  const modelsReadyRef = useRef(false);
+  const knownRef = useRef(knownStudents);
   const [faces, setFaces] = useState<DetectedFace[]>([]);
   const [cameraReady, setCameraReady] = useState(false);
+  const [modelsReady, setModelsReady] = useState(false);
+
+  useEffect(() => {
+    knownRef.current = knownStudents;
+  }, [knownStudents]);
 
   const startCamera = useCallback(async () => {
     try {
@@ -59,25 +69,27 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
     }
   }, [onCameraError, onCameraReady]);
 
-  const captureFrameBlob = useCallback(async (): Promise<Blob | null> => {
+  const captureDescriptor = useCallback(async (): Promise<Float32Array | null> => {
     const video = videoRef.current;
-    if (!video || video.readyState < 2) return null;
-
-    const canvas = document.createElement("canvas");
-    const scale = 0.75;
-    canvas.width = Math.floor(video.videoWidth * scale);
-    canvas.height = Math.floor(video.videoHeight * scale);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    return new Promise((resolve) => canvas.toBlob((b) => resolve(b), "image/jpeg", 0.85));
+    if (!video || video.readyState < 2 || !modelsReadyRef.current) return null;
+    const detection = await detectSingleFace(video);
+    return detection?.descriptor ?? null;
   }, []);
 
   useImperativeHandle(ref, () => ({
-    captureFrame: captureFrameBlob,
+    captureDescriptor,
     restartCamera: startCamera,
   }));
+
+  useEffect(() => {
+    loadFaceModels()
+      .then(() => {
+        modelsReadyRef.current = true;
+        setModelsReady(true);
+        onModelsReady?.();
+      })
+      .catch(() => onCameraError?.("Failed to load face recognition models."));
+  }, [onCameraError, onModelsReady]);
 
   useEffect(() => {
     startCamera();
@@ -87,35 +99,46 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
   }, [startCamera]);
 
   useEffect(() => {
-    if (!cameraReady) return;
+    if (!cameraReady || !modelsReady) return;
 
     const interval = setInterval(async () => {
       if (recognizingRef.current) return;
+      const video = videoRef.current;
+      if (!video || video.readyState < 2) return;
+
       recognizingRef.current = true;
-
       try {
-        const blob = await captureFrameBlob();
-        if (!blob) return;
+        const detections = await detectFaces(video);
+        const results: DetectedFace[] = [];
 
-        const form = new FormData();
-        form.append("file", blob, "frame.jpg");
+        for (const det of detections) {
+          const match = findBestMatch(det.descriptor, knownRef.current);
+          const box = det.detection.box;
+          let marked = false;
 
-        const res = await apiFetch("/recognize", { method: "POST", body: form });
-        if (!res.ok) return;
+          if (match.matched && onRecognized) {
+            await onRecognized(match.name);
+            marked = true;
+          }
 
-        const data = await res.json();
-        const detected: DetectedFace[] = data.faces ?? [];
-        setFaces(detected);
-        onFacesDetected?.(detected);
+          results.push({
+            name: match.name,
+            box: { x: box.x, y: box.y, width: box.width, height: box.height },
+            marked,
+            confidence: match.confidence,
+          });
+        }
+
+        setFaces(results);
       } catch {
-        // Backend may be temporarily unavailable during recognition ticks
+        // Skip frame on transient errors
       } finally {
         recognizingRef.current = false;
       }
     }, RECOGNIZE_INTERVAL_MS);
 
     return () => clearInterval(interval);
-  }, [cameraReady, captureFrameBlob, onFacesDetected]);
+  }, [cameraReady, modelsReady, knownStudents, onRecognized]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -143,11 +166,10 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
       const scaleY = displayH / vh;
 
       for (const face of faces) {
-        const [top, right, bottom, left] = face.box;
-        const w = (right - left) * scaleX;
-        const h = (bottom - top) * scaleY;
-        const x = displayW - right * scaleX;
-        const y = top * scaleY;
+        const w = face.box.width * scaleX;
+        const h = face.box.height * scaleY;
+        const x = displayW - (face.box.x + face.box.width) * scaleX;
+        const y = face.box.y * scaleY;
         const known = face.name !== "UNKNOWN";
 
         ctx.strokeStyle = known ? "#22c55e" : "#ef4444";

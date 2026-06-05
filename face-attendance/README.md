@@ -40,9 +40,9 @@ npm run dev
 ```
 *Dashboard will run at `http://localhost:3000` — allow camera access in your browser.*
 
-## ☁️ Deploy to Cloud
+## ☁️ Deploy to Cloud (Free)
 
-See **[DEPLOY.md](../DEPLOY.md)** for full instructions (GitHub → Render backend → Vercel frontend). The app uses your **browser webcam**, so it works from any device with a camera.
+See **[DEPLOY.md](../DEPLOY.md)** — Vercel + Supabase, $0/month, no credit card. Face recognition runs in the browser; data stored in Supabase.
 
 ---
 

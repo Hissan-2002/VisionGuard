@@ -1,93 +1,66 @@
-# Cloud Deployment Guide
+# Free Cloud Deployment (Vercel + Supabase)
 
-This app runs fully in the cloud. Open the Vercel URL from any device with a webcam — face recognition, registration, and attendance all work in the browser.
+100% free. No credit card. Open your URL from anywhere — webcam, registration, and attendance all work in the browser.
 
 ## Architecture
 
 ```
-Browser (any device)          Vercel (Next.js frontend)
-  ├── webcam via getUserMedia       └── NEXT_PUBLIC_API_URL
-  └── sends frames to API ──────────────► Render (Python API + dlib)
-                                              └── persistent disk (/data)
+Browser (any device)
+  ├── webcam + face recognition (runs in browser)
+  └── Supabase (free database — students + attendance)
+        ↑
+Vercel (hosts the Next.js app — your public URL)
 ```
 
-## Prerequisites
-
-- [GitHub](https://github.com) account
-- [Render](https://render.com) account (backend, ~$7/mo starter + $0.25/GB disk)
-- [Vercel](https://vercel.com) account (frontend, free)
+No Python server. No Render. No card required.
 
 ---
 
-## Step 1: Push to GitHub
+## Step 1: Create free Supabase database (2 min)
 
-```bash
-cd attendance-main
-git init
-git add .
-git commit -m "Face attendance system — cloud-ready"
-```
-
-Create a new repo on GitHub, then:
-
-```bash
-git remote add origin https://github.com/YOUR_USERNAME/attendance.git
-git branch -M main
-git push -u origin main
-```
+1. Go to [supabase.com](https://supabase.com) → **Start your project** (free, email only)
+2. Create a new project (pick a region close to you, set a DB password)
+3. Wait for it to finish provisioning
+4. Go to **SQL Editor** → **New query**
+5. Paste the contents of [`supabase/schema.sql`](./supabase/schema.sql) → **Run**
+6. Go to **Project Settings** → **API** and copy:
+   - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`
+   - **anon public** key → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 
 ---
 
-## Step 2: Deploy Backend on Render
+## Step 2: Deploy on Vercel (3 min)
 
-1. Go to [dashboard.render.com](https://dashboard.render.com) → **New** → **Blueprint**
-2. Connect your GitHub repo — Render reads `render.yaml` automatically
-3. Click **Apply** and wait for the Docker build (~10–15 min first time; `dlib` compiles from source)
-4. Once live, copy your API URL, e.g. `https://face-attendance-api.onrender.com`
-5. Test: open `https://YOUR-API-URL/health` — should return `{"status":"ok",...}`
-
-> **Persistent data:** The `render.yaml` mounts a 1 GB disk at `/data` for student photos and attendance logs. Do not delete this disk or you lose enrolled students.
-
----
-
-## Step 3: Deploy Frontend on Vercel
-
-1. Go to [vercel.com](https://vercel.com) → **Add New Project** → import your GitHub repo
-2. Set **Root Directory** to `face-attendance/frontend`
-3. Add environment variable:
+1. Go to [vercel.com](https://vercel.com) → sign in with GitHub
+2. **Add New Project** → import **[Hissan-2002/VisionGuard](https://github.com/Hissan-2002/VisionGuard)**
+3. Set **Root Directory** to `face-attendance/frontend`
+4. Add **Environment Variables**:
 
    | Name | Value |
    |------|-------|
-   | `NEXT_PUBLIC_API_URL` | `https://face-attendance-api.onrender.com` |
+   | `NEXT_PUBLIC_SUPABASE_URL` | your Supabase Project URL |
+   | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | your Supabase anon key |
 
-4. Click **Deploy**
-5. Open your Vercel URL — allow camera permission when prompted
-
----
-
-## Step 4: Use the App
-
-1. Open your Vercel URL on any laptop/phone with a webcam
-2. Allow **camera access** when the browser asks
-3. Click **Register New Student** to enrol faces
-4. Students are automatically marked present when recognised
+5. Click **Deploy**
+6. Open your Vercel URL → **Allow camera** when prompted
 
 ---
 
-## Local Development
+## Step 3: Use the app
 
-**Terminal 1 — Backend:**
-```bash
-cd face-attendance
-.\venv\Scripts\Activate.ps1   # Windows
-pip install -r requirements.txt
-python api.py
-```
+1. Open your Vercel URL on any phone/laptop with a webcam
+2. Click **Register New Student** → enter name → **Capture & Enrol**
+3. Students are auto-marked present when their face is recognised
+4. Data is stored in Supabase (persists across sessions)
 
-**Terminal 2 — Frontend:**
+---
+
+## Local development
+
 ```bash
 cd face-attendance/frontend
-cp .env.example .env.local   # optional, defaults to localhost:8000
+cp .env.example .env.local   # fill in Supabase keys
+npm install
 npm run dev
 ```
 
@@ -99,18 +72,18 @@ Open http://localhost:3000
 
 | Problem | Fix |
 |---------|-----|
-| "Backend Offline" on dashboard | Check `NEXT_PUBLIC_API_URL` in Vercel env vars matches your Render URL |
+| "Setup Required" screen | Add both Supabase env vars in Vercel → **Settings → Environment Variables** → Redeploy |
+| "Database Offline" | Run `schema.sql` in Supabase SQL Editor; check keys are correct |
 | Camera not working | Allow camera permission; site must be HTTPS (Vercel provides this) |
-| Render build fails on dlib | Ensure `Dockerfile` is used (not native Python runtime) |
-| Students disappear after redeploy | Confirm persistent disk is mounted at `/data` in Render dashboard |
-| CORS errors | Set `CORS_ORIGINS` on Render to your Vercel URL, e.g. `https://your-app.vercel.app` |
+| Face not recognised | Re-register with good lighting, face centered |
+| Duplicate name error | That student name already exists — use a different name or delete the old one |
 
 ---
 
-## Costs (approximate)
+## Cost
 
 | Service | Cost |
 |---------|------|
-| Vercel (frontend) | Free |
-| Render (backend starter) | ~$7/month |
-| Render persistent disk (1 GB) | ~$0.25/month |
+| Vercel (hobby) | Free |
+| Supabase (free tier) | Free |
+| **Total** | **$0/month** |
