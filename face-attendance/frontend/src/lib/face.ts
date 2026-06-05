@@ -1,4 +1,5 @@
 const MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model";
+const MAX_DETECT_WIDTH = 416;
 
 let modelsLoaded = false;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -11,23 +12,40 @@ async function getFaceApi() {
   return faceapi;
 }
 
-function videoToCanvas(video: HTMLVideoElement): HTMLCanvasElement | null {
+function videoToCanvas(video: HTMLVideoElement): { canvas: HTMLCanvasElement; videoScale: number } | null {
   const w = video.videoWidth;
   const h = video.videoHeight;
   if (!w || !h) return null;
 
+  const detectScale = w > MAX_DETECT_WIDTH ? MAX_DETECT_WIDTH / w : 1;
+  const cw = Math.round(w * detectScale);
+  const ch = Math.round(h * detectScale);
+
   const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = cw;
+  canvas.height = ch;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  ctx.drawImage(video, 0, 0, w, h);
-  return canvas;
+  ctx.drawImage(video, 0, 0, cw, ch);
+
+  return { canvas, videoScale: w / cw };
 }
 
 async function getDetectorOptions() {
   const api = await getFaceApi();
   return new api.SsdMobilenetv1Options({ minConfidence: 0.35, maxResults: 3 });
+}
+
+function scaleBox(
+  box: { x: number; y: number; width: number; height: number },
+  videoScale: number
+) {
+  return {
+    x: box.x * videoScale,
+    y: box.y * videoScale,
+    width: box.width * videoScale,
+    height: box.height * videoScale,
+  };
 }
 
 export async function loadFaceModels(): Promise<void> {
@@ -39,10 +57,6 @@ export async function loadFaceModels(): Promise<void> {
     api.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
   ]);
   modelsLoaded = true;
-}
-
-export function areModelsLoaded(): boolean {
-  return modelsLoaded;
 }
 
 export function euclideanDistance(a: Float32Array | number[], b: number[]): number {
@@ -78,29 +92,39 @@ export function findBestMatch(
 
 export async function detectBestFace(video: HTMLVideoElement) {
   const api = await getFaceApi();
-  const canvas = videoToCanvas(video);
-  if (!canvas) return null;
+  const frame = videoToCanvas(video);
+  if (!frame) return null;
 
   const options = await getDetectorOptions();
   const detections = await api
-    .detectAllFaces(canvas, options)
+    .detectAllFaces(frame.canvas, options)
     .withFaceLandmarks()
     .withFaceDescriptors();
 
   if (!detections.length) return null;
 
-  return detections.reduce((best: typeof detections[0], cur: typeof detections[0]) =>
-    cur.detection.box.area > best.detection.box.area ? cur : best
+  const best = detections.reduce((a: typeof detections[0], b: typeof detections[0]) =>
+    b.detection.box.area > a.detection.box.area ? b : a
   );
+  best.detection.box = scaleBox(best.detection.box, frame.videoScale);
+  return best;
 }
 
 export async function detectAllFaces(video: HTMLVideoElement) {
   const api = await getFaceApi();
-  const canvas = videoToCanvas(video);
-  if (!canvas) return [];
+  const frame = videoToCanvas(video);
+  if (!frame) return [];
 
   const options = await getDetectorOptions();
-  return api.detectAllFaces(canvas, options).withFaceLandmarks().withFaceDescriptors();
+  const detections = await api
+    .detectAllFaces(frame.canvas, options)
+    .withFaceLandmarks()
+    .withFaceDescriptors();
+
+  return detections.map((d: { detection: { box: { x: number; y: number; width: number; height: number } } }) => {
+    d.detection.box = scaleBox(d.detection.box, frame.videoScale);
+    return d;
+  });
 }
 
 export async function captureDescriptorWithRetry(

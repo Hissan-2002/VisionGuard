@@ -32,7 +32,7 @@ interface CameraFeedProps {
   className?: string;
 }
 
-const RECOGNIZE_INTERVAL_MS = 2000;
+const RECOGNIZE_INTERVAL_MS = 2500;
 
 const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function CameraFeed(
   { knownStudents, scanPaused = false, onRecognized, onCameraError, onCameraReady, onModelsReady, className },
@@ -43,18 +43,22 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
   const streamRef = useRef<MediaStream | null>(null);
   const recognizingRef = useRef(false);
   const modelsReadyRef = useRef(false);
+  const cameraReadyRef = useRef(false);
   const knownRef = useRef(knownStudents);
   const onRecognizedRef = useRef(onRecognized);
+  const onCameraErrorRef = useRef(onCameraError);
+  const onCameraReadyRef = useRef(onCameraReady);
+  const onModelsReadyRef = useRef(onModelsReady);
   const facesRef = useRef<DetectedFace[]>([]);
   const scanPausedRef = useRef(scanPaused);
-  const [faces, setFaces] = useState<DetectedFace[]>([]);
-  const [cameraReady, setCameraReady] = useState(false);
   const [modelsReady, setModelsReady] = useState(false);
 
   useEffect(() => { knownRef.current = knownStudents; }, [knownStudents]);
   useEffect(() => { onRecognizedRef.current = onRecognized; }, [onRecognized]);
   useEffect(() => { scanPausedRef.current = scanPaused; }, [scanPaused]);
-  useEffect(() => { facesRef.current = faces; }, [faces]);
+  useEffect(() => { onCameraErrorRef.current = onCameraError; }, [onCameraError]);
+  useEffect(() => { onCameraReadyRef.current = onCameraReady; }, [onCameraReady]);
+  useEffect(() => { onModelsReadyRef.current = onModelsReady; }, [onModelsReady]);
 
   const startCamera = useCallback(async () => {
     try {
@@ -63,11 +67,7 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
       }
 
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: "user",
-          width: { min: 640, ideal: 1280 },
-          height: { min: 480, ideal: 720 },
-        },
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false,
       });
 
@@ -77,13 +77,13 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
         video.srcObject = stream;
         await video.play();
       }
-      setCameraReady(true);
-      onCameraReady?.();
+      cameraReadyRef.current = true;
+      onCameraReadyRef.current?.();
     } catch {
-      setCameraReady(false);
-      onCameraError?.("Camera access denied. Allow camera permission and reload.");
+      cameraReadyRef.current = false;
+      onCameraErrorRef.current?.("Camera access denied. Allow camera permission and reload.");
     }
-  }, [onCameraError, onCameraReady]);
+  }, []);
 
   const captureDescriptor = useCallback(async (): Promise<Float32Array | null> => {
     const video = videoRef.current;
@@ -94,7 +94,7 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
   useImperativeHandle(ref, () => ({
     captureDescriptor,
     restartCamera: startCamera,
-    isReady: () => cameraReady && modelsReadyRef.current,
+    isReady: () => cameraReadyRef.current && modelsReadyRef.current,
   }));
 
   useEffect(() => {
@@ -102,10 +102,10 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
       .then(() => {
         modelsReadyRef.current = true;
         setModelsReady(true);
-        onModelsReady?.();
+        onModelsReadyRef.current?.();
       })
-      .catch(() => onCameraError?.("Failed to load face recognition models."));
-  }, [onCameraError, onModelsReady]);
+      .catch(() => onCameraErrorRef.current?.("Failed to load face recognition models."));
+  }, []);
 
   useEffect(() => {
     startCamera();
@@ -115,12 +115,14 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
   }, [startCamera]);
 
   useEffect(() => {
-    if (!cameraReady || !modelsReady) return;
+    if (!modelsReady) return;
 
-    const interval = setInterval(async () => {
-      if (recognizingRef.current || scanPausedRef.current) return;
+    let cancelled = false;
+
+    const runScan = async () => {
+      if (cancelled || recognizingRef.current || scanPausedRef.current) return;
       const video = videoRef.current;
-      if (!video || video.readyState < 2) return;
+      if (!video || video.readyState < 2 || !cameraReadyRef.current) return;
 
       recognizingRef.current = true;
       try {
@@ -143,16 +145,23 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
           });
         }
 
-        setFaces(results);
+        facesRef.current = results;
       } catch {
-        // Skip frame on transient errors
+        // Keep previous overlay on transient errors
       } finally {
         recognizingRef.current = false;
+        if (!cancelled) {
+          setTimeout(runScan, RECOGNIZE_INTERVAL_MS);
+        }
       }
-    }, RECOGNIZE_INTERVAL_MS);
+    };
 
-    return () => clearInterval(interval);
-  }, [cameraReady, modelsReady]);
+    const timer = setTimeout(runScan, 800);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [modelsReady]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -221,13 +230,14 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
         muted
         className="w-full aspect-video object-cover -scale-x-100"
       />
+      {/* Canvas is NOT mirrored — text reads correctly; box coords are pre-flipped */}
       <canvas
         ref={canvasRef}
-        className="absolute inset-0 w-full h-full pointer-events-none -scale-x-100"
+        className="absolute inset-0 w-full h-full pointer-events-none"
       />
       {!modelsReady && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-xs text-gray-300">
-          Loading face models…
+        <div className="absolute top-2 right-2 z-10 px-2 py-1 rounded-lg bg-black/70 text-[10px] text-gray-300">
+          Loading models…
         </div>
       )}
     </div>
