@@ -29,11 +29,17 @@ export async function fetchStudents(): Promise<KnownStudent[]> {
 
   if (error) throw error;
 
-  return (data ?? []).map((row) => ({
-    id: row.id,
-    name: row.name.toUpperCase(),
-    descriptor: row.descriptor as number[],
-  }));
+  return (data ?? []).map((row) => {
+    const raw = row.descriptor;
+    const descriptor = Array.isArray(raw)
+      ? raw.map((v) => Number(v))
+      : [];
+    return {
+      id: row.id,
+      name: row.name.toUpperCase(),
+      descriptor,
+    };
+  });
 }
 
 export async function registerStudent(name: string, descriptor: number[]): Promise<void> {

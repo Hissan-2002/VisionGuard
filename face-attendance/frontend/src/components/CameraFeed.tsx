@@ -6,6 +6,7 @@ import {
   detectAllFaces,
   captureDescriptorWithRetry,
   findBestMatch,
+  boxToCanvas,
 } from "@/lib/face";
 import type { KnownStudent } from "@/lib/db";
 
@@ -32,12 +33,13 @@ interface CameraFeedProps {
   className?: string;
 }
 
-const RECOGNIZE_INTERVAL_MS = 2500;
+const RECOGNIZE_INTERVAL_MS = 2000;
 
 const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function CameraFeed(
   { knownStudents, scanPaused = false, onRecognized, onCameraError, onCameraReady, onModelsReady, className },
   ref
 ) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -52,6 +54,7 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
   const facesRef = useRef<DetectedFace[]>([]);
   const scanPausedRef = useRef(scanPaused);
   const [modelsReady, setModelsReady] = useState(false);
+  const [scanStatus, setScanStatus] = useState("Starting…");
 
   useEffect(() => { knownRef.current = knownStudents; }, [knownStudents]);
   useEffect(() => { onRecognizedRef.current = onRecognized; }, [onRecognized]);
@@ -75,12 +78,16 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
       const video = videoRef.current;
       if (video) {
         video.srcObject = stream;
+        video.onloadeddata = () => {
+          cameraReadyRef.current = true;
+          setScanStatus("Scanning…");
+        };
         await video.play();
       }
-      cameraReadyRef.current = true;
       onCameraReadyRef.current?.();
     } catch {
       cameraReadyRef.current = false;
+      setScanStatus("Camera denied");
       onCameraErrorRef.current?.("Camera access denied. Allow camera permission and reload.");
     }
   }, []);
@@ -102,9 +109,13 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
       .then(() => {
         modelsReadyRef.current = true;
         setModelsReady(true);
+        setScanStatus("Scanning…");
         onModelsReadyRef.current?.();
       })
-      .catch(() => onCameraErrorRef.current?.("Failed to load face recognition models."));
+      .catch(() => {
+        setScanStatus("Model load failed");
+        onCameraErrorRef.current?.("Failed to load face recognition models.");
+      });
   }, []);
 
   useEffect(() => {
@@ -114,6 +125,7 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
     };
   }, [startCamera]);
 
+  // Face scan loop
   useEffect(() => {
     if (!modelsReady) return;
 
@@ -129,7 +141,7 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
 
       if (!recognizingRef.current && !scanPausedRef.current) {
         const video = videoRef.current;
-        if (video && video.readyState >= 2 && cameraReadyRef.current) {
+        if (video && video.readyState >= 2 && video.videoWidth > 0 && cameraReadyRef.current) {
           recognizingRef.current = true;
           try {
             const detections = await detectAllFaces(video);
@@ -137,7 +149,6 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
 
             for (const det of detections) {
               const match = findBestMatch(det.descriptor, knownRef.current);
-              const box = det.detection.box;
 
               if (match.matched && onRecognizedRef.current) {
                 onRecognizedRef.current(match.name).catch(() => {});
@@ -145,17 +156,16 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
 
               results.push({
                 name: match.name,
-                box: { x: box.x, y: box.y, width: box.width, height: box.height },
+                box: det.box,
                 marked: match.matched,
                 confidence: match.confidence,
               });
             }
 
-            if (results.length > 0) {
-              facesRef.current = results;
-            }
+            facesRef.current = results;
+            setScanStatus(results.length > 0 ? `${results.length} face(s) detected` : "Scanning…");
           } catch {
-            // Keep previous overlay on transient errors
+            setScanStatus("Scan error — retrying…");
           } finally {
             recognizingRef.current = false;
           }
@@ -165,60 +175,66 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
       scheduleNext();
     };
 
-    scheduleNext(500);
+    scheduleNext(600);
     return () => {
       cancelled = true;
       clearTimeout(timeoutId);
     };
   }, [modelsReady]);
 
+  // Draw video + boxes on single canvas
   useEffect(() => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (!video || !canvas) return;
+    const container = containerRef.current;
+    if (!video || !canvas || !container) return;
 
     let animId = 0;
-    let lastW = 0;
-    let lastH = 0;
 
     const draw = () => {
+      const cw = container.clientWidth;
+      const ch = Math.round(cw * (9 / 16));
       const vw = video.videoWidth;
       const vh = video.videoHeight;
-      const displayW = video.clientWidth;
-      const displayH = video.clientHeight;
 
-      if (vw && vh && displayW && displayH) {
-        if (displayW !== lastW || displayH !== lastH) {
-          canvas.width = displayW;
-          canvas.height = displayH;
-          lastW = displayW;
-          lastH = displayH;
+      if (cw > 0 && ch > 0) {
+        if (canvas.width !== cw || canvas.height !== ch) {
+          canvas.width = cw;
+          canvas.height = ch;
         }
 
         const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.clearRect(0, 0, displayW, displayH);
-          const scaleX = displayW / vw;
-          const scaleY = displayH / vh;
+        if (ctx && vw > 0 && vh > 0) {
+          ctx.fillStyle = "#000";
+          ctx.fillRect(0, 0, cw, ch);
+
+          const scale = Math.max(cw / vw, ch / vh);
+          const dw = vw * scale;
+          const dh = vh * scale;
+          const dx = (cw - dw) / 2;
+          const dy = (ch - dh) / 2;
+
+          ctx.save();
+          ctx.translate(cw, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(video, -dx - dw, dy, dw, dh);
+          ctx.restore();
 
           for (const face of facesRef.current) {
-            const w = face.box.width * scaleX;
-            const h = face.box.height * scaleY;
-            const x = displayW - (face.box.x + face.box.width) * scaleX;
-            const y = face.box.y * scaleY;
+            const b = boxToCanvas(face.box, vw, vh, cw, ch);
             const known = face.name !== "UNKNOWN";
 
             ctx.strokeStyle = known ? "#22c55e" : "#ef4444";
             ctx.lineWidth = 2;
-            ctx.strokeRect(x, y, w, h);
+            ctx.strokeRect(b.x, b.y, b.width, b.height);
 
-            ctx.fillStyle = known ? "rgba(34,197,94,0.85)" : "rgba(239,68,68,0.85)";
-            ctx.font = "bold 12px sans-serif";
             const label = known ? face.name : "UNKNOWN";
+            ctx.font = "bold 13px sans-serif";
             const tw = ctx.measureText(label).width;
-            ctx.fillRect(x, y - 18, tw + 8, 18);
+            ctx.fillStyle = known ? "rgba(34,197,94,0.9)" : "rgba(239,68,68,0.9)";
+            ctx.fillRect(b.x, b.y - 20, tw + 10, 20);
             ctx.fillStyle = "#fff";
-            ctx.fillText(label, x + 4, y - 5);
+            ctx.fillText(label, b.x + 5, b.y - 5);
           }
         }
       }
@@ -231,24 +247,17 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
   }, []);
 
   return (
-    <div className={`relative bg-black overflow-hidden ${className ?? ""}`}>
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        muted
-        className="w-full aspect-video object-cover -scale-x-100"
-      />
-      {/* Canvas is NOT mirrored — text reads correctly; box coords are pre-flipped */}
-      <canvas
-        ref={canvasRef}
-        className="absolute inset-0 w-full h-full pointer-events-none"
-      />
+    <div ref={containerRef} className={`relative bg-black overflow-hidden aspect-video ${className ?? ""}`}>
+      <video ref={videoRef} autoPlay playsInline muted className="hidden" />
+      <canvas ref={canvasRef} className="w-full h-full block" />
       {!modelsReady && (
         <div className="absolute top-2 right-2 z-10 px-2 py-1 rounded-lg bg-black/70 text-[10px] text-gray-300">
           Loading models…
         </div>
       )}
+      <div className="absolute bottom-2 left-2 z-10 text-[10px] text-gray-300 bg-black/50 px-2 py-0.5 rounded">
+        {scanStatus}
+      </div>
     </div>
   );
 });
