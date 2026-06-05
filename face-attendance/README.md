@@ -1,67 +1,117 @@
-# 🚀 Automated Face Recognition Attendance System
+# FaceAttend — Frontend
 
-A premium, real-time attendance tracking system using **Python**, **OpenCV**, **FastAPI**, and **Next.js**.
+The Next.js dashboard for **VisionGuard**, a browser-based biometric attendance system.
 
----
-
-## ✨ Features
-- **Real-time Recognition**: Detects and identifies students via webcam.
-- **Next.js Dashboard**: Stunning dark-mode dashboard with live stream and stats.
-- **Web-Based Registration**: Register new students directly from the dashboard!
-- **Smart Logging**: Prevents duplicate attendance marks for the same day.
-- **Optimized for macOS**: Custom memory handling and bypass for AVFoundation.
+**Live app:** [https://vision-guard-seven.vercel.app/](https://vision-guard-seven.vercel.app/)
 
 ---
 
-## 🛠️ Project Structure
-- `/face-attendance`: Python backend logic and API.
-- `/face-attendance/frontend`: Next.js React dashboard.
-- `/student_images`: Storage for student reference photos.
-- `attendance.csv`: The generated attendance report.
+## What this folder contains
+
+```
+frontend/
+├── src/
+│   ├── app/
+│   │   ├── page.tsx        # Main attendance dashboard
+│   │   └── layout.tsx      # Root layout
+│   ├── components/
+│   │   └── CameraFeed.tsx  # Webcam + face detection overlay
+│   └── lib/
+│       ├── supabase.ts     # Supabase client
+│       ├── db.ts           # Students & attendance CRUD
+│       └── face.ts         # Face-api model loading & matching
+├── .env.example            # Required environment variables
+└── package.json
+```
+
+This is the **only folder you deploy** to Vercel. Set **Root Directory** to `face-attendance/frontend`.
 
 ---
 
-## 🏃‍♂️ How to Run Locally
+## Features
 
-### 1. Start the Backend (Terminal 1)
+- Live webcam feed with face detection overlay (green box + name)
+- Automatic attendance marking when a registered face is recognised
+- Student registration via browser camera
+- Real-time roster with present/absent status
+- Attendance stats and progress bar
+- CSV export
+- Cloud sync via Supabase (auto-refresh every 4 seconds)
+
+---
+
+## Environment variables
+
+Create `.env.local` from `.env.example`:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_YOUR_KEY
+```
+
+| Variable | Source |
+|----------|--------|
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Settings → Data API |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Settings → API Keys → Publishable key |
+
+---
+
+## Run locally
+
+```bash
+npm install
+cp .env.example .env.local   # fill in Supabase keys
+npm run dev
+```
+
+Open http://localhost:3000 and allow camera access.
+
+---
+
+## Deploy to Vercel
+
+1. Import [VisionGuard](https://github.com/Hissan-2002/VisionGuard) on [vercel.com](https://vercel.com)
+2. Root Directory: `face-attendance/frontend`
+3. Add both `NEXT_PUBLIC_*` env vars
+4. Deploy
+
+Full guide: **[DEPLOY.md](../DEPLOY.md)**
+
+---
+
+## Registration guide
+
+1. Open the dashboard
+2. Click **Register New Student**
+3. Enter the student's full name
+4. Position them in the camera feed
+5. Click **Capture & Enrol**
+6. The system reloads and starts recognising them immediately
+
+---
+
+## Legacy Python backend (optional)
+
+The parent `face-attendance/` folder also contains an optional **Python/FastAPI** backend (`api.py`) for local-only use. It is **not used** in the cloud deployment — production runs face recognition in the browser via `@vladmandic/face-api` and stores data in Supabase.
+
+To run the legacy backend locally:
+
 ```bash
 cd face-attendance
-source venv/bin/activate   # Windows: .\venv\Scripts\Activate.ps1
+python -m venv venv
+.\venv\Scripts\Activate.ps1   # Windows
 pip install -r requirements.txt
 python api.py
 ```
-*API will run at `http://localhost:8000`*
-
-### 2. Start the Frontend (Terminal 2)
-```bash
-cd face-attendance/frontend
-npm install
-npm run dev
-```
-*Dashboard will run at `http://localhost:3000` — allow camera access in your browser.*
-
-## ☁️ Deploy to Cloud (Free)
-
-See **[DEPLOY.md](../DEPLOY.md)** — Vercel + Supabase, $0/month, no credit card. Face recognition runs in the browser; data stored in Supabase.
 
 ---
 
-## 📸 Registration Guide
-1. Open the dashboard in your browser.
-2. Click the **"Register Student"** button.
-3. Enter the student's name.
-4. Position yourself in the live feed and click **"Begin Capture"**.
-5. The system will instantly reload and start recognizing the new student!
+## Tech stack
 
----
-
-## ⚠️ Troubleshooting (macOS)
-- **Permission Error**: If you see `not authorized to capture video`, go to *System Settings > Privacy > Camera* and ensure your terminal app is checked.
-- **Port in Use**: If port 8000 is busy, run: `lsof -ti:8000 | xargs kill -9`.
-- **Malloc Error**: Ensure you have run `export OPENCV_AVFOUNDATION_SKIP_AUTH=1` in your terminal session.
-
----
-
-## 🛠️ Tech Stack
-- **Backend**: Python 3.14, FastAPI, OpenCV, dlib (face_recognition), Pandas.
-- **Frontend**: Next.js 16, Tailwind CSS v4, Framer Motion, Lucide Icons.
+- **Next.js 16** with App Router
+- **React 19**
+- **Tailwind CSS v4**
+- **Framer Motion** — animations
+- **Lucide React** — icons
+- **@vladmandic/face-api** — browser face recognition
+- **@supabase/supabase-js** — cloud database

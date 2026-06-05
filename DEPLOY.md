@@ -2,6 +2,8 @@
 
 100% free. No credit card. Open your URL from anywhere — webcam, registration, and attendance all work in the browser.
 
+**Live example:** [https://vision-guard-seven.vercel.app/](https://vision-guard-seven.vercel.app/)
+
 ## Architecture
 
 ```
@@ -25,7 +27,7 @@ No Python server. No Render. No card required.
 5. Paste the contents of [`supabase/schema.sql`](./supabase/schema.sql) → **Run**
 6. Go to **Project Settings** → **API** and copy:
    - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`
-   - **anon public** key → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - **Publishable key** (`sb_publishable_...`) → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 
 ---
 
