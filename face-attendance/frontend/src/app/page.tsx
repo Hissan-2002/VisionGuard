@@ -170,11 +170,15 @@ export default function AttendanceDashboard() {
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) { setRegStatus({ message: "Enter a name first.", type: "error" }); return; }
-    setRegStatus({ message: "Capturing face…", type: "info" });
+    if (!cameraRef.current?.isReady()) {
+      setRegStatus({ message: "Camera or face models still loading. Wait a moment and try again.", type: "error" });
+      return;
+    }
+    setRegStatus({ message: "Capturing face… hold still and look at the camera.", type: "info" });
     try {
       const descriptor = await cameraRef.current?.captureDescriptor();
       if (!descriptor) {
-        setRegStatus({ message: "No face detected. Position the student in frame.", type: "error" });
+        setRegStatus({ message: "No face detected. Face the camera in good light, then try again.", type: "error" });
         return;
       }
       const db = await import("@/lib/db");
@@ -313,6 +317,7 @@ export default function AttendanceDashboard() {
               ref={cameraRef}
               className="w-full"
               knownStudents={knownStudents}
+              scanPaused={isRegistering}
               onRecognized={handleRecognized}
               onCameraError={setCameraError}
               onCameraReady={() => setCameraError(null)}
