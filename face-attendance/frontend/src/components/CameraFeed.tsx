@@ -118,48 +118,57 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
     if (!modelsReady) return;
 
     let cancelled = false;
+    let timeoutId: ReturnType<typeof setTimeout>;
 
-    const runScan = async () => {
-      if (cancelled || recognizingRef.current || scanPausedRef.current) return;
-      const video = videoRef.current;
-      if (!video || video.readyState < 2 || !cameraReadyRef.current) return;
-
-      recognizingRef.current = true;
-      try {
-        const detections = await detectAllFaces(video);
-        const results: DetectedFace[] = [];
-
-        for (const det of detections) {
-          const match = findBestMatch(det.descriptor, knownRef.current);
-          const box = det.detection.box;
-
-          if (match.matched && onRecognizedRef.current) {
-            onRecognizedRef.current(match.name).catch(() => {});
-          }
-
-          results.push({
-            name: match.name,
-            box: { x: box.x, y: box.y, width: box.width, height: box.height },
-            marked: match.matched,
-            confidence: match.confidence,
-          });
-        }
-
-        facesRef.current = results;
-      } catch {
-        // Keep previous overlay on transient errors
-      } finally {
-        recognizingRef.current = false;
-        if (!cancelled) {
-          setTimeout(runScan, RECOGNIZE_INTERVAL_MS);
-        }
-      }
+    const scheduleNext = (delay = RECOGNIZE_INTERVAL_MS) => {
+      if (!cancelled) timeoutId = setTimeout(runScan, delay);
     };
 
-    const timer = setTimeout(runScan, 800);
+    const runScan = async () => {
+      if (cancelled) return;
+
+      if (!recognizingRef.current && !scanPausedRef.current) {
+        const video = videoRef.current;
+        if (video && video.readyState >= 2 && cameraReadyRef.current) {
+          recognizingRef.current = true;
+          try {
+            const detections = await detectAllFaces(video);
+            const results: DetectedFace[] = [];
+
+            for (const det of detections) {
+              const match = findBestMatch(det.descriptor, knownRef.current);
+              const box = det.detection.box;
+
+              if (match.matched && onRecognizedRef.current) {
+                onRecognizedRef.current(match.name).catch(() => {});
+              }
+
+              results.push({
+                name: match.name,
+                box: { x: box.x, y: box.y, width: box.width, height: box.height },
+                marked: match.matched,
+                confidence: match.confidence,
+              });
+            }
+
+            if (results.length > 0) {
+              facesRef.current = results;
+            }
+          } catch {
+            // Keep previous overlay on transient errors
+          } finally {
+            recognizingRef.current = false;
+          }
+        }
+      }
+
+      scheduleNext();
+    };
+
+    scheduleNext(500);
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      clearTimeout(timeoutId);
     };
   }, [modelsReady]);
 

@@ -106,7 +106,11 @@ export async function detectBestFace(video: HTMLVideoElement) {
   const best = detections.reduce((a: typeof detections[0], b: typeof detections[0]) =>
     b.detection.box.area > a.detection.box.area ? b : a
   );
-  best.detection.box = scaleBox(best.detection.box, frame.videoScale);
+  const b = best.detection.box;
+  best.detection.box = scaleBox(
+    { x: b.x, y: b.y, width: b.width, height: b.height },
+    frame.videoScale
+  );
   return best;
 }
 
@@ -122,7 +126,11 @@ export async function detectAllFaces(video: HTMLVideoElement) {
     .withFaceDescriptors();
 
   return detections.map((d: { detection: { box: { x: number; y: number; width: number; height: number } } }) => {
-    d.detection.box = scaleBox(d.detection.box, frame.videoScale);
+    const b = d.detection.box;
+    d.detection.box = scaleBox(
+      { x: b.x, y: b.y, width: b.width, height: b.height },
+      frame.videoScale
+    );
     return d;
   });
 }
