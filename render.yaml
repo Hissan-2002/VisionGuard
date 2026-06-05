@@ -1,0 +1,19 @@
+# Render Blueprint — deploy backend API
+# Docs: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: face-attendance-api
+    runtime: docker
+    dockerfilePath: ./face-attendance/Dockerfile
+    dockerContext: ./face-attendance
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: CORS_ORIGINS
+        value: "*"
+    disk:
+      name: attendance-data
+      mountPath: /data
+      sizeGB: 1
