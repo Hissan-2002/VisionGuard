@@ -182,7 +182,7 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
     };
   }, [modelsReady]);
 
-  // Draw video + boxes on single canvas
+  // Draw only boxes/labels on top of the real video element.
   useEffect(() => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
@@ -204,22 +204,10 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
         }
 
         const ctx = canvas.getContext("2d");
-        if (ctx && vw > 0 && vh > 0) {
-          ctx.fillStyle = "#000";
-          ctx.fillRect(0, 0, cw, ch);
+        if (ctx) {
+          ctx.clearRect(0, 0, cw, ch);
 
-          const scale = Math.max(cw / vw, ch / vh);
-          const dw = vw * scale;
-          const dh = vh * scale;
-          const dx = (cw - dw) / 2;
-          const dy = (ch - dh) / 2;
-
-          ctx.save();
-          ctx.translate(cw, 0);
-          ctx.scale(-1, 1);
-          ctx.drawImage(video, -dx - dw, dy, dw, dh);
-          ctx.restore();
-
+          if (vw > 0 && vh > 0) {
           for (const face of facesRef.current) {
             const b = boxToCanvas(face.box, vw, vh, cw, ch);
             const known = face.name !== "UNKNOWN";
@@ -236,6 +224,7 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
             ctx.fillStyle = "#fff";
             ctx.fillText(label, b.x + 5, b.y - 5);
           }
+          }
         }
       }
 
@@ -248,8 +237,14 @@ const CameraFeed = forwardRef<CameraFeedHandle, CameraFeedProps>(function Camera
 
   return (
     <div ref={containerRef} className={`relative bg-black overflow-hidden aspect-video ${className ?? ""}`}>
-      <video ref={videoRef} autoPlay playsInline muted className="hidden" />
-      <canvas ref={canvasRef} className="w-full h-full block" />
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        className="absolute inset-0 w-full h-full object-cover -scale-x-100 bg-black"
+      />
+      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
       {!modelsReady && (
         <div className="absolute top-2 right-2 z-10 px-2 py-1 rounded-lg bg-black/70 text-[10px] text-gray-300">
           Loading models…
